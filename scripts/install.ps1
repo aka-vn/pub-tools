@@ -1,6 +1,7 @@
 # One-command ZWA install/update for Windows: fetches the prebuilt zwa-deploy.zip
-# GitHub Release asset, installs runtime deps, configures .env and writes a
-# desktop URL link — no build, no remote copy, no server start and no autostart.
+# GitHub Release asset, installs runtime deps, configures .env, starts one detached
+# server after a bounded health check and writes a launcher shortcut — no build,
+# no remote copy and no autostart service.
 # Optional parse check where PowerShell exists:
 #   pwsh -NoProfile -Command "[void][scriptblock]::Create((Get-Content -Raw scripts/install.ps1))"
 Set-StrictMode -Version Latest
@@ -217,17 +218,50 @@ try {
     $port = [int](($portJson | ConvertFrom-Json).port)
     if ($port -lt 1 -or $port -gt 65535) { throw 'Port resolution failed; check .env PORT.' }
 
+    $launcher = Join-Path $installDir 'scripts\launcher.ps1'
+    $logFile = Join-Path $installDir 'zwa-server.log'
+    $pidFile = Join-Path $installDir 'zwa-server.pid'
     $desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::Desktop)
-    if ([string]::IsNullOrWhiteSpace($desktop)) { throw 'Could not resolve the Desktop folder; create ZWA.url manually with the reported port.' }
-    $shortcutPath = Join-Path $desktop 'ZWA.url'
-    $shortcutContent = "[InternetShortcut]`r`nURL=http://localhost:$port/`r`n"
+    if ([string]::IsNullOrWhiteSpace($desktop)) { throw 'Could not resolve the Desktop folder; create ZWA.cmd manually.' }
+    $shortcutPath = Join-Path $desktop 'ZWA.cmd'
+    $shortcutContent = '@echo off' + "`r`n" + 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\zwa\scripts\launcher.ps1"' + "`r`n"
     [IO.File]::WriteAllText($shortcutPath, $shortcutContent, [Text.Encoding]::ASCII)
+
+    $serverState = 'started'
+    if (Test-Path -LiteralPath $pidFile) {
+        $pidText = (Get-Content -LiteralPath $pidFile -Raw).Trim()
+        $pidValue = 0
+        if ([int]::TryParse($pidText, [ref]$pidValue)) {
+            try {
+                [void](Get-Process -Id $pidValue -ErrorAction Stop)
+                $probe = Invoke-WebRequest -Uri "http://127.0.0.1:$port/health/live" -UseBasicParsing -TimeoutSec 2
+                if ([int]$probe.StatusCode -eq 200) { $serverState = 'reused' }
+            } catch {
+                # Stale PID or unreachable server; the launcher starts one.
+            }
+        }
+    }
+
+    Push-Location -LiteralPath $installDir
+    try {
+        $launcherOutput = (& "$launcher" --ensure-running 2>$null) -join "`n"
+    } finally {
+        Pop-Location
+    }
+    $appUrl = $null
+    foreach ($line in ($launcherOutput -split "`r?`n")) {
+        if ($line -match '^URL=(.+)$') { $appUrl = $Matches[1]; break }
+    }
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($appUrl)) {
+        throw "ZWA server did not start or become healthy; see $logFile"
+    }
 
     Write-Output "ZWA installed/updated in: $installDir"
     Write-Output "Version: $version"
     Write-Output "Port: $port"
-    Write-Output "Desktop link: $shortcutPath"
-    Write-Output 'Next: start the server manually; this installer did not start it.'
+    Write-Output "Server: $serverState and healthy at $appUrl"
+    Write-Output "URL: $appUrl"
+    Write-Output "Desktop launcher: $shortcutPath"
 } finally {
     if ($stageRoot -and (Test-Path -LiteralPath $stageRoot)) { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
 }

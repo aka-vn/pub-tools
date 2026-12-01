@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One-command ZWA install/update for Termux: fetches the prebuilt zwa-deploy.zip
-# GitHub Release asset, installs runtime deps and configures .env — no build, no
-# copy from another device, no server start and no autostart.
+# GitHub Release asset, installs runtime deps, configures .env, starts one
+# detached server after a bounded health check and writes a launcher shortcut —
+# no build, no copy from another device and no autostart service.
 # Operator syntax check: bash -n scripts/install-termux.sh
 set -euo pipefail
 set +x
@@ -259,10 +260,49 @@ main() {
   port_json="$(node scripts/installer-port.mjs --env .env --json)"
   port="$(node -e 'const value=JSON.parse(process.argv[1]).port; if(!Number.isInteger(value)||value<1||value>65535) process.exit(1); process.stdout.write(String(value));' "$port_json")" \
     || die 'Port resolution failed; check .env PORT.'
+  local launcher="${INSTALL_DIR}/scripts/launcher.sh"
+  local shortcut="${HOME}/zwa-launcher.sh"
+  local log_file="${INSTALL_DIR}/zwa-server.log"
+  local server_state='started'
+
+  # A live PID plus healthy /health/live means an existing server is reused.
+  if [ -f "${INSTALL_DIR}/zwa-server.pid" ]; then
+    local existing_pid
+    existing_pid="$(cat "${INSTALL_DIR}/zwa-server.pid" 2>/dev/null || true)"
+    case "$existing_pid" in
+      ''|*[!0-9]*) ;;
+      *)
+        if kill -0 "$existing_pid" 2>/dev/null && \
+           curl -fsS --max-time 2 -o /dev/null "http://127.0.0.1:${port}/health/live" 2>/dev/null; then
+          server_state='reused'
+        fi
+        ;;
+    esac
+  fi
+
+  local launcher_output app_url
+  launcher_output="$(bash "$launcher" --ensure-running 2>/dev/null)" \
+    || die "Server did not start or become healthy; see ${log_file}."
+  app_url="$(printf '%s\n' "$launcher_output" | sed -n 's/^URL=//p' | head -n 1)"
+  [ -n "$app_url" ] || die "Launcher did not report a URL; see ${log_file}."
+
+  # scripts/launcher.sh takes termux-wake-lock when available and opens with
+  # termux-open-url, so this shortcut contains no hardcoded port.
+  cat > "$shortcut" <<EOF
+#!/bin/sh
+exec bash "${launcher}" "\$@"
+EOF
+  chmod +x "$shortcut" 2>/dev/null || true
+  if [ -d "${HOME}/.shortcuts" ]; then
+    ln -sf "$shortcut" "${HOME}/.shortcuts/ZWA" 2>/dev/null || cp "$shortcut" "${HOME}/.shortcuts/ZWA" || true
+  fi
+
   printf 'ZWA installed/updated in: %s\n' "$INSTALL_DIR"
   printf 'Version: %s\n' "$VERSION"
   printf 'Port: %s\n' "$port"
-  printf 'Next: start the server manually from the install directory; this installer did not start it.\n'
+  printf 'Server: %s and healthy at %s\n' "$server_state" "$app_url"
+  printf 'URL: %s\n' "$app_url"
+  printf 'Termux launcher: %s\n' "$shortcut"
 }
 
 main "$@"

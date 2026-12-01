@@ -16,6 +16,8 @@ const REQUIRED = [
   'vendor/node-sqlite-shim/package.json',
   'scripts/env-init.mjs',
   'scripts/installer-port.mjs',
+  'scripts/launcher.sh',
+  'scripts/launcher.ps1',
   'dist/ui/index.html',
   'dist/server/index.js',
   'dist/shared/zaloReactions.js',

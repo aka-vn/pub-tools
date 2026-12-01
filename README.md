@@ -22,3 +22,5 @@ irm https://raw.githubusercontent.com/aka-vn/pub-tools/main/scripts/install.ps1 
 ```
 
 Installers fetch the latest `zwa-deploy.zip` from this repository's GitHub Releases. Set `GITHUB_REPO` (or `GITHUB_REPO_URL`) to target a different repo, and pass a release tag as the first argument to pin a version.
+
+After installation, the installer starts one detached ZWA server, verifies `/health/live`, and creates a desktop launcher that opens the app page (starting the server again if needed). No OS service or autostart is installed.
