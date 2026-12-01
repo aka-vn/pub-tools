@@ -282,23 +282,32 @@ main() {
     || die 'Port resolution failed; check .env PORT.'
   local launcher="${INSTALL_DIR}/scripts/launcher.sh"
   local desktop_dir="${HOME}/.local/share/applications"
-  local shortcut="${desktop_dir}/ZWA.desktop"
+  local shortcut="${desktop_dir}/Zalo Web Access.desktop"
   local log_file="${INSTALL_DIR}/zwa-server.log"
   local server_state='started'
 
-  # A live PID plus healthy /health/live means an existing server is reused.
+  # If an existing server is running, stop it first so the installer can reuse the port.
   if [ -f "${INSTALL_DIR}/zwa-server.pid" ]; then
     local existing_pid
     existing_pid="$(cat "${INSTALL_DIR}/zwa-server.pid" 2>/dev/null || true)"
     case "$existing_pid" in
       ''|*[!0-9]*) ;;
       *)
-        if kill -0 "$existing_pid" 2>/dev/null && \
-           curl -fsS --max-time 2 -o /dev/null "http://127.0.0.1:${port}/health/live" 2>/dev/null; then
-          server_state='reused'
+        if kill -0 "$existing_pid" 2>/dev/null; then
+          server_state='restarted'
+          kill "$existing_pid" 2>/dev/null || true
+          local wait_deadline=$(( $(date +%s) + 10 ))
+          while kill -0 "$existing_pid" 2>/dev/null && [ "$(date +%s)" -lt "$wait_deadline" ]; do
+            sleep 0.5
+          done
+          if kill -0 "$existing_pid" 2>/dev/null; then
+            kill -9 "$existing_pid" 2>/dev/null || true
+            sleep 1
+          fi
         fi
         ;;
     esac
+    rm -f -- "${INSTALL_DIR}/zwa-server.pid"
   fi
 
   local launcher_output app_url
@@ -311,8 +320,8 @@ main() {
   cat > "$shortcut" <<EOF
 [Desktop Entry]
 Type=Application
-Name=ZWA
-Comment=Open ZWA in a browser
+Name=Zalo Web Access
+Comment=Open Zalo Web Access in a browser
 Exec=/usr/bin/env bash "${launcher}"
 Terminal=false
 Categories=Network;

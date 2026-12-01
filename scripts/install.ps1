@@ -222,10 +222,12 @@ try {
     $logFile = Join-Path $installDir 'zwa-server.log'
     $pidFile = Join-Path $installDir 'zwa-server.pid'
     $desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::Desktop)
-    if ([string]::IsNullOrWhiteSpace($desktop)) { throw 'Could not resolve the Desktop folder; create ZWA.cmd manually.' }
-    $shortcutPath = Join-Path $desktop 'ZWA.cmd'
+    if ([string]::IsNullOrWhiteSpace($desktop)) { throw 'Could not resolve the Desktop folder; create the Zalo Web Access launcher manually.' }
+    $shortcutPath = Join-Path $desktop 'Zalo Web Access.cmd'
     $shortcutContent = '@echo off' + "`r`n" + 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\zwa\scripts\launcher.ps1"' + "`r`n"
     [IO.File]::WriteAllText($shortcutPath, $shortcutContent, [Text.Encoding]::ASCII)
+    $oldShortcut = Join-Path $desktop 'ZWA.cmd'
+    if (Test-Path -LiteralPath $oldShortcut) { Remove-Item -LiteralPath $oldShortcut -Force -ErrorAction SilentlyContinue }
 
     $serverState = 'started'
     if (Test-Path -LiteralPath $pidFile) {
@@ -234,12 +236,19 @@ try {
         if ([int]::TryParse($pidText, [ref]$pidValue)) {
             try {
                 [void](Get-Process -Id $pidValue -ErrorAction Stop)
-                $probe = Invoke-WebRequest -Uri "http://127.0.0.1:$port/health/live" -UseBasicParsing -TimeoutSec 2
-                if ([int]$probe.StatusCode -eq 200) { $serverState = 'reused' }
+                $serverState = 'restarted'
+                Stop-Process -Id $pidValue -ErrorAction SilentlyContinue
+                $deadline = (Get-Date).AddSeconds(10)
+                while ((Get-Date) -lt $deadline) {
+                    try { [void](Get-Process -Id $pidValue -ErrorAction Stop); Start-Sleep -Milliseconds 500 } catch { break }
+                }
+                try { Stop-Process -Id $pidValue -Force -ErrorAction SilentlyContinue } catch {}
+                Start-Sleep -Milliseconds 500
             } catch {
-                # Stale PID or unreachable server; the launcher starts one.
+                # Stale PID; launcher will start a fresh server.
             }
         }
+        Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
     }
 
     Push-Location -LiteralPath $installDir

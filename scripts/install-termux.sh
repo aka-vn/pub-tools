@@ -265,19 +265,28 @@ main() {
   local log_file="${INSTALL_DIR}/zwa-server.log"
   local server_state='started'
 
-  # A live PID plus healthy /health/live means an existing server is reused.
+  # If an existing server is running, stop it first so the installer can reuse the port.
   if [ -f "${INSTALL_DIR}/zwa-server.pid" ]; then
     local existing_pid
     existing_pid="$(cat "${INSTALL_DIR}/zwa-server.pid" 2>/dev/null || true)"
     case "$existing_pid" in
       ''|*[!0-9]*) ;;
       *)
-        if kill -0 "$existing_pid" 2>/dev/null && \
-           curl -fsS --max-time 2 -o /dev/null "http://127.0.0.1:${port}/health/live" 2>/dev/null; then
-          server_state='reused'
+        if kill -0 "$existing_pid" 2>/dev/null; then
+          server_state='restarted'
+          kill "$existing_pid" 2>/dev/null || true
+          local wait_deadline=$(( $(date +%s) + 10 ))
+          while kill -0 "$existing_pid" 2>/dev/null && [ "$(date +%s)" -lt "$wait_deadline" ]; do
+            sleep 0.5
+          done
+          if kill -0 "$existing_pid" 2>/dev/null; then
+            kill -9 "$existing_pid" 2>/dev/null || true
+            sleep 1
+          fi
         fi
         ;;
     esac
+    rm -f -- "${INSTALL_DIR}/zwa-server.pid"
   fi
 
   local launcher_output app_url
@@ -294,7 +303,8 @@ exec bash "${launcher}" "\$@"
 EOF
   chmod +x "$shortcut" 2>/dev/null || true
   if [ -d "${HOME}/.shortcuts" ]; then
-    ln -sf "$shortcut" "${HOME}/.shortcuts/ZWA" 2>/dev/null || cp "$shortcut" "${HOME}/.shortcuts/ZWA" || true
+    rm -f -- "${HOME}/.shortcuts/ZWA" 2>/dev/null || true
+    ln -sf "$shortcut" "${HOME}/.shortcuts/Zalo Web Access" 2>/dev/null || cp "$shortcut" "${HOME}/.shortcuts/Zalo Web Access" || true
   fi
 
   printf 'ZWA installed/updated in: %s\n' "$INSTALL_DIR"
